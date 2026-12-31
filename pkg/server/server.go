@@ -68,8 +68,14 @@ type Options struct {
 	TokenFetcher func(ctx context.Context) (string, error)
 	// Authenticate completes caller-owned browser login without writing to MCP stdout.
 	Authenticate func(ctx context.Context) error
-	BaseURL      string
-	APIVersion   string
+	// ListVulnerabilities, if set, enables list_vulnerabilities: it reads the latest scan of the
+	// git repository the request points at. The host owns git and Debricked API access.
+	ListVulnerabilities func(ctx context.Context, request ListVulnerabilitiesRequest) (*VulnerabilityList, error)
+	// FixVulnerabilities, if set together with ListVulnerabilities, enables fix_vulnerabilities.
+	// It is called only after the user confirmed, and writes the fixes to the local files.
+	FixVulnerabilities func(ctx context.Context, request FixVulnerabilitiesRequest) (*FixVulnerabilitiesResult, error)
+	BaseURL            string
+	APIVersion         string
 }
 
 type CheckDependencyPolicyInput struct {
@@ -120,10 +126,15 @@ func newServer(options Options) (*mcp.Server, error) {
 	} else {
 		checker = client.New(options.BaseURL, options.APIVersion, options.AccessToken)
 	}
+	instructions := serverInstructions
+	if options.ListVulnerabilities != nil {
+		instructions += vulnerabilityInstructions
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "Fortify SCA MCP", Version: "1.0.0"}, &mcp.ServerOptions{
-		Instructions: serverInstructions,
+		Instructions: instructions,
 	})
 	registerTools(server, checker)
+	registerVulnerabilityTools(server, options)
 	if options.Authenticate != nil && options.TokenFetcher != nil {
 		var loginMu sync.Mutex
 		mcp.AddTool(server, &mcp.Tool{
